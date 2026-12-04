@@ -1,7 +1,6 @@
 import anndata as ad    # type: ignore
 import numpy as np
 from analyzer import Analyzer
-from scipy.sparse import issparse, csr_matrix, hstack   # type: ignore
 
 
 class Dataset():
@@ -12,28 +11,36 @@ class Dataset():
     def __init__(self, path):
         self.path = path
         self.original_path = path
+        self.all_paths = [path]
+
         self.adata = self.load_adata()
         self.analysis = Analyzer(self)
 
         self.data = None
         self.labels = None
+        self.labels_dict = None
+
+        self.train = None
+        self.test = None
 
 
     def load_adata(self):
         adata = ad.read_h5ad(self.path, backed="r")
         return adata
 
-
     def restore_original(self):
         self.path = self.original_path
         self.adata = self.load_adata()
         self.analysis = Analyzer(self)
 
+    def restore_previous(self):
+        self.path = self.all_paths.pop()
+        self.adata = self.load_adata()
+        self.analysis = Analyzer(self)
 
-    def read_batch(self, matrix, start, end):
-        X_batch = matrix[start:end]
+    def read_batch(self, start, end):
+        X_batch = self.adata.X[start:end]
         return X_batch.tocsr(copy=False)
-
 
     def keep_diseases(self, keep_diseases):
         all_indices = []
@@ -57,7 +64,7 @@ class Dataset():
         self.adata = self.adata[cell_indices].copy(new_path)
         self.path = new_path
         self.analysis = Analyzer(self)
-
+        self.all_paths.append(new_path)
 
     def variable_percentile_subset(self, percentile):
         sums = np.zeros(self.adata.n_vars, dtype=np.float64)
@@ -67,7 +74,7 @@ class Dataset():
         for start in range(0, n_cells, self.BATCH_SIZE):
             end = min(start + self.BATCH_SIZE, n_cells)
 
-            X_batch = self.read_batch(self.adata.X, start, end)
+            X_batch = self.read_batch(start, end)
 
             sums += np.asarray(X_batch.sum(axis=0)).ravel()
             sum_squares += np.asarray(X_batch.multiply(X_batch).sum(axis=0)).ravel()
@@ -88,23 +95,17 @@ class Dataset():
         self.adata = self.adata[:, var_mask].copy(new_path)
         self.path = new_path
         self.analysis = Analyzer(self)
-
+        self.all_paths.append(new_path)
 
     def train_test_split(self):
         pass
 
-
     def get_data_and_labels(self):
-        data = csr_matrix(self.adata.X[:], dtype=np.float32)
-
-        data.indices = data.indices.astype(np.int32)
-        data.indptr = data.indptr.astype(np.int32)
-
         labels_dict = dict()
         labels = list()
 
         for i in range(self.adata.n_obs):
-            label = self.adata.obs["diseaes"].iloc[i]
+            label = self.adata.obs["disease"].iloc[i]
 
             if label not in labels_dict.keys():
                 labels_dict[label] = list()
@@ -112,18 +113,18 @@ class Dataset():
             labels_dict[label].append(i)
             labels.append(label)
 
-        self.csr_data = data
+        self.data = self.adata.X
         self.labels_dict = labels_dict
         self.labels = np.asarray(labels)
 
-        return data, labels_dict, labels
-
+        return self.data, labels_dict, labels
 
     def get_part(self, percent):
+        self.get_data_and_labels()
         rng = np.random.default_rng(self.RANDOM_STATE)
         test_inds_all = []
 
-        for key, inds in self.labels_dict.items():
+        for _, inds in self.labels_dict.items():
             inds = np.asarray(inds, dtype=np.int32)
             test_len = int(len(inds) * percent)
             test_inds = rng.choice(inds, size=test_len, replace=False)
@@ -132,17 +133,14 @@ class Dataset():
         test_inds_all = np.asarray(sorted(test_inds_all), dtype=np.int32)
         train_inds_all = np.setdiff1d(np.arange(self.data.shape[0], dtype=np.int32), test_inds_all)
 
-        self.train_data = self.data[train_inds_all, :]
-        data1 = self.data[train_inds_all, :]
+        train_path = str(self.path).replace(".h5ad", "_train.h5ad")
+        test_path = str(self.path).replace(".h5ad", "_test.h5ad")
 
-        self.test_data = self.data[test_inds_all, :]
-        data2 = self.data[test_inds_all, :]
+        self.adata[train_inds_all].copy(train_path)
+        self.train = Dataset(train_path)
+        self.train.get_data_and_labels()
 
-        self.train_labels = self.labels[train_inds_all]
-        labels1 = self.labels[train_inds_all]
-
-        self.test_labels = self.labels[test_inds_all]
-        labels2 = self.labels[test_inds_all]
-
-        return data1, data2, labels1, labels2
+        self.adata[test_inds_all].copy(test_path)
+        self.test = Dataset(test_path)
+        self.test.get_data_and_labels()
 
