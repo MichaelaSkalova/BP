@@ -8,12 +8,14 @@ class Dataset():
     RANDOM_STATE = 42
     BATCH_SIZE = 512
 
-    def __init__(self, path):
+    def __init__(self, path, name="default"):
+        self.name = name
         self.path = path
+
         self.original_path = path
         self.all_paths = [path]
 
-        self.adata = self.load_adata()
+        self.adata = self.__load_adata()
         self.analysis = Analyzer(self)
 
         self.data = None
@@ -23,19 +25,18 @@ class Dataset():
         self.train = None
         self.test = None
 
-
-    def load_adata(self):
+    def __load_adata(self):
         adata = ad.read_h5ad(self.path, backed="r")
         return adata
 
     def restore_original(self):
         self.path = self.original_path
-        self.adata = self.load_adata()
+        self.adata = self.__load_adata()
         self.analysis = Analyzer(self)
 
     def restore_previous(self):
         self.path = self.all_paths.pop()
-        self.adata = self.load_adata()
+        self.adata = self.__load_adata()
         self.analysis = Analyzer(self)
 
     def read_batch(self, start, end):
@@ -54,11 +55,7 @@ class Dataset():
             all_indices.extend(positions.tolist())
 
         cell_indices = np.sort(np.asarray(all_indices, dtype=np.int64))
-
-        print(
-            f"Keeping {len(cell_indices):,}/"
-            f"{self.adata.n_obs:,} cells."
-        )
+        print(f"Keeping {len(cell_indices):,}/{self.adata.n_obs:,} cells.")
 
         new_path = str(self.path).replace(".h5ad", "_D.h5ad")
         self.adata = self.adata[cell_indices].copy(new_path)
@@ -69,7 +66,7 @@ class Dataset():
     def variable_percentile_subset(self, percentile):
         sums = np.zeros(self.adata.n_vars, dtype=np.float64)
         sum_squares = np.zeros(self.adata.n_vars, dtype=np.float64)
-        n_cells = self.analysis.n_cells
+        n_cells = self.adata.n_obs
 
         for start in range(0, n_cells, self.BATCH_SIZE):
             end = min(start + self.BATCH_SIZE, n_cells)
@@ -86,10 +83,7 @@ class Dataset():
         cutoff = np.quantile(variances, 1 - percentile)
         var_mask = variances >= cutoff
 
-        print(
-            f"Keeping {var_mask.sum():,}/"
-            f"{self.analysis.n_genes} genes."
-        )
+        print(f"Keeping {var_mask.sum():,}/{self.adata.n_vars} genes.")
 
         new_path = str(self.path).replace(".h5ad", "_HV.h5ad")
         self.adata = self.adata[:, var_mask].copy(new_path)
@@ -119,7 +113,7 @@ class Dataset():
 
         return self.data, labels_dict, labels
 
-    def get_part(self, percent):
+    def split(self, percent):
         self.get_data_and_labels()
         rng = np.random.default_rng(self.RANDOM_STATE)
         test_inds_all = []
@@ -137,10 +131,25 @@ class Dataset():
         test_path = str(self.path).replace(".h5ad", "_test.h5ad")
 
         self.adata[train_inds_all].copy(train_path)
-        self.train = Dataset(train_path)
-        self.train.get_data_and_labels()
+        train_dataset = Dataset(train_path, f"{self.name}_test")
+        train_dataset.get_data_and_labels()
 
         self.adata[test_inds_all].copy(test_path)
-        self.test = Dataset(test_path)
-        self.test.get_data_and_labels()
+        test_dataset = Dataset(test_path, f"{self.name}_train")
+        test_dataset.get_data_and_labels()
 
+        self.train = train_dataset
+        self.test = test_dataset
+
+        return train_dataset, test_dataset
+
+    def prepare_all(self, keep_diseases=None, percentile=1, test_percent=1):
+        if not keep_diseases == None:
+            self.keep_diseases(keep_diseases)
+
+        if not percentile == 1:
+            self.variable_percentile_subset(percentile)
+
+        if not test_percent == 1:
+            self.split(test_percent)
+            return self.train, self.test
