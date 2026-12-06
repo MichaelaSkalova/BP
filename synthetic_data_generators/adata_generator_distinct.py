@@ -3,10 +3,14 @@ import numpy as np
 import pandas as pd         # type: ignore
 import anndata as ad        # type: ignore
 from scipy import sparse    # type: ignore
+from pathlib import Path
 
+PROJECT_DIR = Path(__file__).resolve().parent
+BASE_DIR = PROJECT_DIR.parent.parent
+DATA_DIR = BASE_DIR / "local/datasets/original"
+OUTPUT_FILE = DATA_DIR / "synthetic_data_distinct.h5ad"
 
 np.random.seed(42)
-OUTPUT_FILE = "datasts/original/synthetic_data_distinct.h5ad"
 
 diseases = ["normal", "dementia"]
 
