@@ -21,6 +21,11 @@
     },
 
     
-    "COHORTS": ["MSSM", "RADC", "Aging", "synthetic"]
+    "COHORTS": ["MSSM", "RADC", "Aging", "synthetic"],
+
+    "DATASET_SETTINGS": {
+        "RANDOM_STATE": 0,
+        "BATCH_SIZE": 512
+    }
 
 }
