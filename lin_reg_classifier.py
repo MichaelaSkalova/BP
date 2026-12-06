@@ -2,20 +2,19 @@ import numpy as np
 from scipy.sparse import csr_matrix, hstack     # type: ignore
 from sklearn.decomposition import IncrementalPCA    # type: ignore
 import matplotlib.pyplot as plt
+from pathlib import Path
+import datetime
 
 
 class LinRegClassifier():
 
     BATCH_SIZE = 512
     PCA_BATCH_SIZE = 128
-    TRAINING_EPOCHS = 500
     DEFAULT_RNG = 20
 
-    COST_HISTORY = "cost_history_500_2"
-    CLASSIFICATION = "classification_history_500"
-
-    def __init__(self, train_dataset, test_dataset, epochs=512):
-        self.training_epochs = epochs
+    def __init__(self, train_dataset, test_dataset, name="default", epochs=500):
+        self.name = name
+        self.epochs = epochs
         self.train = train_dataset
         self.test = test_dataset
 
@@ -28,17 +27,46 @@ class LinRegClassifier():
 
         self.cost_history_path = None
         self.classification_path = None
+        self.log_path = None
+        self.get_paths()
 
-    # @staticmethod
-    # def change_labels_to_numbers(labels):
-    #     return np.where(np.asarray(labels) == "normal", 0, 1).astype(int)
+
+    def get_paths(self):
+        now = datetime.datetime.now()
+        timemark = now.strftime("%y%m%d-%H%M")
+
+        PROJECT_DIR = Path(__file__).resolve().parent
+        BASE_DIR = PROJECT_DIR.parent
+        DATA_DIR = BASE_DIR / "local/LinReg"
+
+        LOG_DIR = DATA_DIR / "logs"
+        LOG_DIR = LOG_DIR / self.name
+        Path.mkdir(LOG_DIR, exist_ok=True)
+
+        COST_DIR = DATA_DIR / "cost_history_all"
+        COST_DIR = COST_DIR / self.name
+        Path.mkdir(COST_DIR, exist_ok=True)
+
+        CLASSIF_DIR = DATA_DIR / "classification_all"
+        CLASSIF_DIR = CLASSIF_DIR / self.name
+        Path.mkdir(CLASSIF_DIR, exist_ok=True)
+
+        cost_path = COST_DIR / f"costHist_{self.epochs}_({timemark})"
+        classif_path = CLASSIF_DIR / f"classif_{self.epochs}_({timemark})"
+        log_path = LOG_DIR / f"log_{self.epochs}_({timemark})"
+
+        Path.mkdir(cost_path, exist_ok=True)
+        Path.mkdir(classif_path, exist_ok=True)
+        Path.mkdir(log_path, exist_ok=True)
+
+        self.cost_history_path = cost_path
+        self.classification_path = classif_path
+        self.log_path = log_path
 
     def get_labels_bin(self):
         self.train_labels_bin = np.where(np.asarray(self.train.labels) == "normal", 0, 1).astype(int)
         self.test_labels_bin = np.where(np.asarray(self.test.labels) == "normal", 0, 1).astype(int)
 
-        # self.train_labels_bin = self.change_labels_to_numbers(self.train.labels)
-        # self.test_labels_bin = self.change_labels_to_numbers(self.test.labels)
 
         for name, labels in (
             ("Training", self.train_labels_bin),
@@ -61,6 +89,7 @@ class LinRegClassifier():
         epochs=1,
         batch_size=128,
         rng=None,
+        epoch_number=None,
     ):
         random_generator = rng if rng is not None else np.random.default_rng()
         m = X.shape[0]
@@ -148,7 +177,7 @@ class LinRegClassifier():
         batch_starts = list(range(0, self.train.adata.n_obs, self.BATCH_SIZE))
         self.cost_history = []
 
-        for epoch in range(self.TRAINING_EPOCHS):
+        for epoch in range(self.epochs):
             rng.shuffle(batch_starts)
 
             for start in batch_starts:
@@ -163,15 +192,39 @@ class LinRegClassifier():
                     epochs=1,
                     batch_size=128,
                     rng=rng,
+                    epoch_number=epoch + 1,
                 )
 
             self.cost_history.append(self._training_cost())
+
+            try:
+                self._write_theta_log(epoch+1)
+                self._write_cost_log(epoch+1)
+            except:
+                print(f"Writing logs failed.")
+    
             print(
-                f"Epoch {epoch + 1}/{self.TRAINING_EPOCHS}, "
+                f"Epoch {epoch + 1}/{self.epochs}, "
                 f"cost: {self.cost_history[-1]:.6f}"
             )
-            self.visualise_cost_history(f"{self.COST_HISTORY}/{epoch}")
+            self.visualise_cost_history(f"{self.cost_history_path}/{epoch}")
         print("Finished training.")
+
+    def _write_cost_log(self, epoch_number=None):
+        cost_path = self.log_path / "cost.txt"
+        with open(cost_path, "w", encoding="utf-8") as f:
+            epoch_label = epoch_number if epoch_number is not None else "unknown"
+            f.write(f"Epoch: {epoch_label}\n")
+            np.savetxt(f, np.asarray(self.cost_history), fmt="%.9g")
+            f.write("\n")
+
+    def _write_theta_log(self, epoch_number=None):
+        theta_path = self.log_path / "theta.txt"
+        with open(theta_path, "w", encoding="utf-8") as f:
+            epoch_label = epoch_number if epoch_number is not None else "unknown"
+            f.write(f"Epoch: {epoch_label}\n")
+            np.savetxt(f, np.asarray(self.theta).reshape(-1, 1), fmt="%.9g")
+            f.write("\n")
 
     def pca(self):
         n_obs = self.train.adata.n_obs
@@ -258,10 +311,92 @@ class LinRegClassifier():
         plt.close()
         # plt.show(block=block)
 
+    def final_eval(self, train_predictions, test_predictions):
+        corr_train = sum(train_predictions == self.train_labels_bin)
+        corr_test = sum(test_predictions == self.test_labels_bin)
+        print(f"Correct train: {corr_train}/{len(train_predictions)} ({corr_train/len(train_predictions)})")
+        print(f"Correct test: {corr_test}/{len(test_predictions)} ({corr_test/len(test_predictions)})")
+
+        cl_n_train = sum(train_predictions == 0)
+        cl_n_test = sum(test_predictions == 0)
+        real_n_train = sum(self.train_labels_bin == 0)
+        real_n_test = sum(self.test_labels_bin == 0)
+
+        cl_d_train = sum(train_predictions == 1)
+        cl_d_test = sum(test_predictions == 1)
+        real_d_train = sum(self.train_labels_bin == 1)
+        real_d_test = sum(self.test_labels_bin == 1)
+
+        print(f"TRAIN: Classified as normal: {cl_n_train}, (real {real_n_train})")
+        print(f"TRAIN: Classified as disease: {cl_d_train}, (real {real_d_train})")
+        print(f"TEST: Classified as normal: {cl_n_test}, (real {real_n_test})")
+        print(f"TEST: Classified as disease: {cl_d_test}, (real {real_d_test})")
+
+        return {
+            "correct_train": corr_train,
+            "correct_test": corr_test,
+            "classified_normal_train": cl_n_train,
+            "classified_disease_train": cl_d_train,
+            "classified_normal_test": cl_n_test,
+            "classified_disease_test": cl_d_test,
+            "real_normal_train": real_n_train,
+            "real_disease_train": real_d_train,
+            "real_normal_test": real_n_test,
+            "real_disease_test": real_d_test
+        }
+
+    def write_log(self, eval_dict):
+        info_path = self.log_path / "info.txt"
+
+        title = f"========\nDATASET: {self.name}\n=========="
+        info = f"\nEPOCHS: {self.epochs}"\
+                f"\nTraining amount: {len(self.train_labels_bin)},"\
+                f" normal amount: {sum(self.train_labels_bin == 0)},"\
+                f" disease amount: {sum(self.train_labels_bin == 1)}"\
+                f"\nTesting amount: {len(self.test_labels_bin)},"\
+                f" normal amount: {sum(self.test_labels_bin == 0)},"\
+                f" disease amount: {sum(self.test_labels_bin == 1)}"\
+                f"\n=========="
+
+        paths = f"\nCost history graphs: {self.cost_history_path},"\
+                f"\nClassification graphs: {self.classification_path}"\
+                f"\n=========="
+
+        corr_train = eval_dict["correct_train"]
+        corr_test = eval_dict["correct_test"]
+        cl_n_train = eval_dict["classified_normal_train"]
+        cl_d_train = eval_dict["classified_disease_train"]
+        cl_n_test = eval_dict["classified_normal_test"]
+        cl_d_test = eval_dict["classified_disease_test"]
+        real_n_train = eval_dict["real_normal_train"]
+        real_d_train = eval_dict["real_disease_train"]
+        real_n_test = eval_dict["real_normal_test"]
+        real_d_test = eval_dict["real_disease_test"]
+
+        train_total = len(self.train_labels_bin)
+        test_total = len(self.test_labels_bin)
+
+        class_info = (
+            f"\nCorrect train: {corr_train}/{train_total} ({corr_train/train_total})\n"
+            f"Correct test: {corr_test}/{test_total} ({corr_test/test_total})\n"
+            f"TRAIN: Classified as normal: {cl_n_train}, (real {real_n_train})\n"
+            f"TRAIN: Classified as disease: {cl_d_train}, (real {real_d_train})\n"
+            f"TEST: Classified as normal: {cl_n_test}, (real {real_n_test})\n"
+            f"TEST: Classified as disease: {cl_d_test}, (real {real_d_test})"
+        )
+
+        # print(class_info)
+
+        with open(info_path, "w", encoding="utf-8") as f:
+            f.write(title)
+            f.write(info)
+            f.write(paths)
+            f.write(class_info)
+
     def run(self):
         self.train_sgd()
         self.visualise_cost_history(
-            f"{self.COST_HISTORY}/finished",
+            f"{self.cost_history_path}/finished",
             block=False
         )
 
@@ -272,7 +407,7 @@ class LinRegClassifier():
             train_predictions,
             self.train_labels_bin,
             "Training data classification",
-            f"{self.CLASSIFICATION}/train",
+            f"{self.classification_path}/train",
             block=False
         )
 
@@ -282,28 +417,11 @@ class LinRegClassifier():
             test_predictions,
             self.test_labels_bin,
             "Testing data classification",
-            f"{self.CLASSIFICATION}/test",
+            f"{self.classification_path}/test",
             block=False
         )
 
-        correct_train = sum(train_predictions == self.train_labels_bin)
-        correct_test = sum(test_predictions == self.test_labels_bin)
-        print(f"Correct train: {correct_train}/{len(train_predictions)} ({correct_train/len(train_predictions)})")
-        print(f"Correct test: {correct_test}/{len(test_predictions)} ({correct_test/len(test_predictions)})")
-
-        classified_normal_train = sum(train_predictions == 0)
-        classified_normal_test = sum(test_predictions == 0)
-        real_normal_train = sum(self.train_labels_bin == 0)
-        real_normal_test = sum(self.test_labels_bin == 0)
-
-        classified_disease_train = sum(train_predictions == 1)
-        classified_disease_test = sum(test_predictions == 1)
-        real_disease_train = sum(self.train_labels_bin == 1)
-        real_disease_test = sum(self.test_labels_bin == 1)
-
-        print(f"TRAIN: Classified as normal: {classified_normal_train}, (real {real_normal_train})")
-        print(f"TRAIN: Classified as disease: {classified_disease_train}, (real {real_disease_train})")
-        print(f"TEST: Classified as normal: {classified_normal_test}, (real {real_normal_test})")
-        print(f"TEST: Classified as disease: {classified_disease_test}, (real {real_disease_test})")
+        eval_dict = self.final_eval(train_predictions, test_predictions)
+        self.write_log(eval_dict)
 
 
