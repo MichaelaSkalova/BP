@@ -10,13 +10,14 @@ class LinRegClassifier():
 
     BATCH_SIZE = 512
     PCA_BATCH_SIZE = 128
-    DEFAULT_RNG = 20
+    DEFAULT_RNG = 0
 
-    def __init__(self, train_dataset, test_dataset, name="default", epochs=500):
+    def __init__(self, train_dataset, test_dataset, name="default", mode="base", epochs=500):
         self.name = name
         self.epochs = epochs
         self.train = train_dataset
         self.test = test_dataset
+        self.mode = mode
 
         self.theta = None
         self.cost_history = []
@@ -51,9 +52,9 @@ class LinRegClassifier():
         CLASSIF_DIR = CLASSIF_DIR / self.name
         Path.mkdir(CLASSIF_DIR, exist_ok=True)
 
-        cost_path = COST_DIR / f"costHist_{self.epochs}_({timemark})"
-        classif_path = CLASSIF_DIR / f"classif_{self.epochs}_({timemark})"
-        log_path = LOG_DIR / f"log_{self.epochs}_({timemark})"
+        cost_path = COST_DIR / f"costHist_{self.mode}_{self.epochs}_({timemark})"
+        classif_path = CLASSIF_DIR / f"classif_{self.mode}_{self.epochs}_({timemark})"
+        log_path = LOG_DIR / f"log_{self.mode}_{self.epochs}_({timemark})"
 
         Path.mkdir(cost_path, exist_ok=True)
         Path.mkdir(classif_path, exist_ok=True)
@@ -141,7 +142,7 @@ class LinRegClassifier():
 
         for start in range(0, dataset.adata.n_obs, self.BATCH_SIZE):
             end = min(start + self.BATCH_SIZE, dataset.adata.n_obs)
-            batch = dataset.read_batch(start, end)
+            batch = dataset.read_X_batch(start, end, self.mode)
             batch = batch.tocsr(copy=False).astype(np.float32)
             scores.append(self.lin_reg(batch))
 
@@ -161,7 +162,7 @@ class LinRegClassifier():
 
         for start in range(0, n_obs, self.BATCH_SIZE):
             end = min(start + self.BATCH_SIZE, n_obs)
-            batch = self.train.read_batch(start, end)
+            batch = self.train.read_X_batch(start, end, self.mode)
             batch = batch.tocsr(copy=False).astype(np.float32)
             predictions = self.lin_reg(batch)
             targets = self.train_labels_bin[start:end]
@@ -182,7 +183,7 @@ class LinRegClassifier():
 
             for start in batch_starts:
                 end = min(start + self.BATCH_SIZE, self.train.adata.n_obs)
-                batch = self.train.read_batch(start, end)
+                batch = self.train.read_X_batch(start, end, self.mode)
                 batch = batch.tocsr(copy=False).astype(np.float32)
                 batch_labels = self.train_labels_bin[start:end]
 
@@ -237,14 +238,14 @@ class LinRegClassifier():
             end = min(start + self.PCA_BATCH_SIZE, n_obs)
             if end - start < 2:
                 start = max(0, end - 2)
-            batch = self.train.read_batch(start, end)
+            batch = self.train.read_X_batch(start, end, self.mode)
             pca.partial_fit(batch.toarray())
 
         def transform(dataset):
             coordinates = []
             for start in range(0, dataset.adata.n_obs, self.PCA_BATCH_SIZE):
                 end = min(start + self.PCA_BATCH_SIZE, dataset.adata.n_obs)
-                batch = dataset.read_batch(start, end)
+                batch = dataset.read_X_batch(start, end, self.mode)
                 coordinates.append(pca.transform(batch.toarray()))
             if not coordinates:
                 return np.empty((0, 2))
