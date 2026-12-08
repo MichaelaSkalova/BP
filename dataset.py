@@ -162,7 +162,7 @@ class Dataset():
         self.adata = self.adata[cell_indices].copy(new_path)
         self.path = new_path
         self.analysis = Analyzer(self)
-        self.all_paths.append(new_path)
+        # self.all_paths.append(new_path)
 
     def variable_percentile_subset(self, percentile):
         print("Running variable_percentile_subset...")
@@ -234,11 +234,11 @@ class Dataset():
         test_path = str(self.path).replace(".h5ad", "_test.h5ad")
 
         self.adata[train_inds_all].copy(train_path)
-        train_dataset = Dataset(train_path, f"{self.name}_test")
+        train_dataset = Dataset(train_path, f"{self.name}_train")
         train_dataset.get_labels()
 
         self.adata[test_inds_all].copy(test_path)
-        test_dataset = Dataset(test_path, f"{self.name}_train")
+        test_dataset = Dataset(test_path, f"{self.name}_test")
         test_dataset.get_labels()
 
         self.train = train_dataset
